@@ -1,0 +1,103 @@
+<?xml version="1.0"?>
+<!--
+  Differential-drive robot: two driven wheels on one axle (wheelbase 0.30 m,
+  radius 0.05 m), a passive low-friction caster at the back and a 2D LiDAR on top.
+  The base_link frame sits on the wheel axle, x forward, y left, z up.
+-->
+<robot name="diff_drive">
+  <material name="body"><color rgba="0.15 0.35 0.75 1"/></material>
+  <material name="wheel"><color rgba="0.1 0.1 0.1 1"/></material>
+  <material name="lidar"><color rgba="0.9 0.45 0.1 1"/></material>
+
+  <link name="base_link">
+    <inertial>
+      <!-- PyBullet reports the base pose at the centre of mass, so keep it on the axle
+           (x = y = 0): the reported pose is then the axle centre used by the kinematics. -->
+      <origin xyz="0 0 0"/>
+      <mass value="4.0"/>
+      <inertia ixx="0.025" ixy="0" ixz="0" iyy="0.045" iyz="0" izz="0.06"/>
+    </inertial>
+    <visual>
+      <origin xyz="-0.02 0 0.03"/>
+      <geometry><box size="0.34 0.24 0.08"/></geometry>
+      <material name="body"/>
+    </visual>
+    <collision>
+      <origin xyz="-0.02 0 0.03"/>
+      <geometry><box size="0.34 0.24 0.08"/></geometry>
+    </collision>
+    <!-- LiDAR housing: visual only, so its own rays never hit it. -->
+    <visual>
+      <origin xyz="0.08 0 0.09"/>
+      <geometry><cylinder radius="0.04" length="0.04"/></geometry>
+      <material name="lidar"/>
+    </visual>
+  </link>
+
+  <link name="left_wheel">
+    <inertial>
+      <mass value="0.3"/>
+      <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0002"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5708 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="wheel"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5708 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+    </collision>
+  </link>
+
+  <link name="right_wheel">
+    <inertial>
+      <mass value="0.3"/>
+      <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0002"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5708 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="wheel"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5708 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+    </collision>
+  </link>
+
+  <link name="caster">
+    <inertial>
+      <mass value="0.05"/>
+      <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
+    </inertial>
+    <visual>
+      <geometry><sphere radius="0.02"/></geometry>
+      <material name="wheel"/>
+    </visual>
+    <collision>
+      <geometry><sphere radius="0.02"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Positive rotation about +y rolls the robot forward (+x). -->
+  <joint name="left_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="left_wheel"/>
+    <origin xyz="0 0.15 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <joint name="right_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="right_wheel"/>
+    <origin xyz="0 -0.15 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <joint name="caster_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster"/>
+    <origin xyz="-0.15 0 -0.03"/>
+  </joint>
+</robot>

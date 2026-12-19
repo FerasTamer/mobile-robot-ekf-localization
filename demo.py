@@ -40,7 +40,7 @@ TRAIL_Z = 0.01
 # Status text: short lines stacked above the left side of the room (world coordinates, chosen
 # by projecting through the default camera so long lines are never cut off by the window edge).
 TEXT_ANCHOR = (-4.0, -1.0)
-TEXT_TOP_Z, TEXT_LINE_STEP, TEXT_SIZE = 1.6, 0.4, 1.3
+TEXT_TOP_Z, TEXT_LINE_STEP, TEXT_SIZE = 4.0, 0.4, 1.3
 RAY_POOL = 90  # debug lines reused for the LiDAR beams
 OTHER_BEAM_STRIDE = 12  # draw every n-th beam that does not hit a landmark
 BLACK, BLUE, ORANGE, GREY, RED = (

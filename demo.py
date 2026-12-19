@@ -37,6 +37,10 @@ MODES = {
     "truth": LocalizationMode.GROUND_TRUTH,
 }
 TRAIL_Z = 0.01
+# Status text: short lines stacked above the left side of the room (world coordinates, chosen
+# by projecting through the default camera so long lines are never cut off by the window edge).
+TEXT_ANCHOR = (-4.0, -1.0)
+TEXT_TOP_Z, TEXT_LINE_STEP, TEXT_SIZE = 1.6, 0.4, 1.3
 RAY_POOL = 90  # debug lines reused for the LiDAR beams
 OTHER_BEAM_STRIDE = 12  # draw every n-th beam that does not hit a landmark
 BLACK, BLUE, ORANGE, GREY, RED = (
@@ -46,6 +50,10 @@ BLACK, BLUE, ORANGE, GREY, RED = (
     (0.7, 0.7, 0.7),
     (0.8, 0.1, 0.1),
 )
+
+
+def _text_position(line: int) -> tuple[float, float, float]:
+    return (*TEXT_ANCHOR, TEXT_TOP_Z - line * TEXT_LINE_STEP)
 
 
 class WindowClosed(Exception):
@@ -65,7 +73,7 @@ class Visualizer:
         self.prev_est: tuple[float, float] | None = None
         self.rays: list[int] = []
         self.arrow = -1
-        self.text = -1
+        self.text_ids = [-1, -1, -1]
         self.last_wall_time = time.perf_counter()
 
     def _setup(self, world: World) -> None:
@@ -124,14 +132,20 @@ class Visualizer:
         error = math.hypot(view.true_pose.x - est.x, view.true_pose.y - est.y)
         sigma = math.sqrt(view.ekf_covariance[0, 0] + view.ekf_covariance[1, 1])
         lidar = "LiDAR OFF" if view.lidar_blocked else "LiDAR on"
-        text = (
-            f"t = {view.world.time:5.1f} s   {self.mode_label}   {lidar}   "
-            f"true error = {100 * error:6.1f} cm   EKF sigma = {100 * sigma:5.1f} cm"
-        )
-        colour = RED if view.lidar_blocked else BLACK
-        self.text = p.addUserDebugText(
-            text, (-3.0, 3.4, 0.9), colour, 1.3, replaceItemUniqueId=self.text, physicsClientId=self.client
-        )
+        lines = [
+            (self.mode_label, BLACK),
+            (f"t = {view.world.time:5.1f} s    {lidar}", RED if view.lidar_blocked else BLACK),
+            (f"true error {100 * error:5.1f} cm    EKF sigma {100 * sigma:5.1f} cm", BLACK),
+        ]
+        for i, (text, colour) in enumerate(lines):
+            self.text_ids[i] = p.addUserDebugText(
+                text,
+                _text_position(i + 1),
+                colour,
+                TEXT_SIZE,
+                replaceItemUniqueId=self.text_ids[i],
+                physicsClientId=self.client,
+            )
 
     def window_was_closed(self) -> bool:
         """After the run: True if the user closed the window, not the mission's own clean-up."""
@@ -158,7 +172,7 @@ class Visualizer:
     def on_finish(self, world: World) -> None:
         p.addUserDebugText(
             "Mission finished - close the window to exit",
-            (-3.0, 3.4, 1.2),
+            _text_position(0),
             BLACK,
             1.5,
             physicsClientId=world.client,

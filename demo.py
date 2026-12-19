@@ -20,7 +20,14 @@ import time
 
 import pybullet as p
 
-from amr.mission import LocalizationMode, MissionConfig, StepView, run_mission, square_loop_path
+from amr.mission import (
+    LocalizationMode,
+    MissionConfig,
+    MissionResult,
+    StepView,
+    run_mission,
+    square_loop_path,
+)
 from amr.world import World
 
 LOG = logging.getLogger("demo")
@@ -41,6 +48,10 @@ BLACK, BLUE, ORANGE, GREY, RED = (
 )
 
 
+class WindowClosed(Exception):
+    """The user closed the PyBullet window before the mission finished."""
+
+
 class Visualizer:
     """Draws trails, LiDAR beams and status text with PyBullet debug items."""
 
@@ -49,6 +60,7 @@ class Visualizer:
         self.mode_label = mode_label
         self.real_time_factor = real_time_factor
         self.client: int | None = None
+        self.world: World | None = None
         self.prev_true: tuple[float, float] | None = None
         self.prev_est: tuple[float, float] | None = None
         self.rays: list[int] = []
@@ -57,7 +69,7 @@ class Visualizer:
         self.last_wall_time = time.perf_counter()
 
     def _setup(self, world: World) -> None:
-        self.client = world.client
+        self.world, self.client = world, world.client
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.client)
         p.resetDebugVisualizerCamera(6.5, 35, -55, [0, -0.3, 0], physicsClientId=self.client)
         path = square_loop_path(self.config.loop_half_size, 1)
@@ -121,12 +133,21 @@ class Visualizer:
             text, (-3.0, 3.4, 0.9), colour, 1.3, replaceItemUniqueId=self.text, physicsClientId=self.client
         )
 
+    def window_was_closed(self) -> bool:
+        """After the run: True if the user closed the window, not the mission's own clean-up."""
+        return self.world is not None and self.world.lost_connection
+
     def on_step(self, view: StepView) -> None:
-        if self.client is None:
-            self._setup(view.world)
-        self._draw_trails(view)
-        self._draw_rays(view)
-        self._draw_status(view)
+        try:
+            if self.client is None:
+                self._setup(view.world)
+            self._draw_trails(view)
+            self._draw_rays(view)
+            self._draw_status(view)
+        except p.error:
+            if self.client is not None and not p.isConnected(self.client):
+                raise WindowClosed from None
+            raise
         # Pace the simulation so it plays at real_time_factor x real time.
         target = self.config.control_period / self.real_time_factor
         elapsed = time.perf_counter() - self.last_wall_time
@@ -168,6 +189,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def run_demo(
+    config: MissionConfig,
+    mode: LocalizationMode,
+    seed: int,
+    visualizer: Visualizer,
+    gui: bool = True,
+    on_step=None,
+) -> MissionResult | None:
+    """Run the mission with the visualiser; return ``None`` if the user closed the window early."""
+    try:
+        return run_mission(
+            config,
+            mode,
+            seed,
+            gui=gui,
+            on_step=on_step or visualizer.on_step,
+            on_finish=visualizer.on_finish if gui else None,
+        )
+    except WindowClosed:
+        return None
+    except p.error:
+        # Closing the window can also interrupt a physics call inside the mission loop.
+        if visualizer.window_was_closed():
+            return None
+        raise
+
+
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args(argv)
@@ -183,14 +231,10 @@ def main(argv: list[str] | None = None) -> None:
         "" if args.no_calibration or args.mode != "ekf" else ", self-calibrating"
     )
     visualizer = Visualizer(config, label, args.speed)
-    result = run_mission(
-        config,
-        MODES[args.mode],
-        args.seed,
-        gui=True,
-        on_step=visualizer.on_step,
-        on_finish=visualizer.on_finish,
-    )
+    result = run_demo(config, MODES[args.mode], args.seed, visualizer)
+    if result is None:
+        LOG.info("Window closed before the mission finished - no results to report.")
+        return
     m = result.metrics
     LOG.info(
         "Arrived: %s | true distance to goal %.1f cm | localisation RMS: EKF %.1f mm, odometry %.0f mm",

@@ -172,7 +172,7 @@ python demo.py --mode odometry           # dead reckoning only: watch it drift i
 python demo.py --outage 20 30 --no-calibration   # classic EKF loses itself after the outage
 python demo.py --outage 20 30            # self-calibrating EKF recovers
 
-python -m pytest                         # 35 tests, about 15 s
+python -m pytest                         # 41 tests, about 15 s
 python experiments/localization_benchmark.py     # regenerates docs/*.png and docs/results.*
 ```
 

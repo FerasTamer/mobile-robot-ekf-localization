@@ -1,5 +1,6 @@
 import math
 
+import pybullet as p
 import pytest
 
 from amr.geometry import Pose
@@ -87,3 +88,13 @@ def test_odometry_with_calibration_error_drifts_from_truth(world):
     true_pose, estimate = world.true_pose(), odometry.pose
     assert estimate.theta > 0.02  # right wheel over-reported -> believes it turned left
     assert abs(true_pose.theta) < 0.05
+
+
+def test_close_records_whether_the_connection_was_lost_first():
+    clean = World(WorldConfig(), Pose(0.0, 0.0, 0.0))
+    clean.close()
+    assert not clean.lost_connection
+    lost = World(WorldConfig(), Pose(0.0, 0.0, 0.0))
+    p.disconnect(lost.client)  # what closing the GUI window does
+    lost.close()
+    assert lost.lost_connection

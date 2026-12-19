@@ -59,6 +59,8 @@ class World:
 
     def __post_init__(self) -> None:
         self.client = p.connect(p.GUI if self.config.gui else p.DIRECT)
+        # True when the server was already gone at close() - e.g. the user closed the GUI window.
+        self.lost_connection = False
         p.setGravity(0, 0, -9.81, physicsClientId=self.client)
         p.setTimeStep(self.config.time_step, physicsClientId=self.client)
         self._build_floor_and_walls()
@@ -194,6 +196,8 @@ class World:
     def close(self) -> None:
         if p.isConnected(self.client):
             p.disconnect(self.client)
+        else:
+            self.lost_connection = True
 
     def __enter__(self) -> World:
         return self

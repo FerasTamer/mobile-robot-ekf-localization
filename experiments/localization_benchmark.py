@@ -7,7 +7,9 @@ Writes figures, a CSV of every run and a Markdown summary to ``docs/``:
 2. Consistency of the self-calibrating EKF: errors with +-3 sigma bounds and NEES.
 3. LiDAR outage (no measurements for 10 s): classic vs self-calibrating EKF.
 4. Learned encoder scale factors.
-5. A 3D render of the scene from PyBullet.
+5. Scale-error sweep: classic vs self-calibrating EKF as the left/right encoder mismatch grows,
+   with the same LiDAR outage, so the hypothesis is tested over a range, not at one point.
+6. A 3D render of the scene from PyBullet.
 
 Usage (from the repository root, inside the conda environment):
     python experiments/localization_benchmark.py
@@ -40,12 +42,14 @@ from amr.mission import (  # noqa: E402
     run_mission,
     square_loop_path,
 )
+from amr.odometry import OdometryConfig  # noqa: E402
 from amr.world import World, WorldConfig  # noqa: E402
 
 LOG = logging.getLogger("localization_benchmark")
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs"
 SEEDS = range(5)
 OUTAGE = (20.0, 30.0)
+SWEEP_MISMATCH = (0.0, 0.01, 0.02, 0.03, 0.04, 0.06)  # left/right encoder mismatch, split -e/2, +e/2
 
 # Fixed categorical slots of the validated reference palette (light surface).
 TRUTH, BLUE, ORANGE, AQUA = "#191919", "#257de0", "#f47230", "#00b894"
@@ -261,6 +265,75 @@ def experiment_calibration(result: MissionResult, rolling: float) -> None:
     _save(fig, "calibration.png")
 
 
+def _sweep_odometry(mismatch: float) -> OdometryConfig:
+    return replace(MissionConfig().odometry, left_scale_error=-mismatch / 2, right_scale_error=mismatch / 2)
+
+
+def _peak_outage_error(result: MissionResult) -> float:
+    """Largest true EKF position error from the start of the outage to 5 s after it."""
+    errors = _position_errors(result.ekf_x, result.ekf_y, result)
+    window = [e for t, e in zip(result.time, errors, strict=True) if OUTAGE[0] <= t <= OUTAGE[1] + 5.0]
+    return max(window)
+
+
+def experiment_scale_sweep(rows: list[dict]) -> None:
+    stats: dict[str, dict[str, list[tuple[float, float]]]] = {}
+    for setup in SETUPS[2:]:
+        per_metric: dict[str, list[tuple[float, float]]] = {"peak": [], "anees": []}
+        for mismatch in SWEEP_MISMATCH:
+            runs = [
+                _run(setup, seed, lidar_outage=OUTAGE, odometry=_sweep_odometry(mismatch)) for seed in SEEDS
+            ]
+            for seed, run in zip(SEEDS, runs, strict=True):
+                row = _row(f"scale sweep {mismatch:.0%}", setup, seed, run)
+                rows.append({**row, "peak_outage_error": _peak_outage_error(run)})
+            peaks = [_peak_outage_error(r) for r in runs]
+            anees = [r.metrics.anees for r in runs]
+            per_metric["peak"].append((statistics.mean(peaks), statistics.stdev(peaks)))
+            per_metric["anees"].append((statistics.mean(anees), statistics.stdev(anees)))
+            LOG.info(
+                "sweep %s %.0f%%: peak %.3f m, ANEES %.1f",
+                setup.label,
+                mismatch * 100,
+                statistics.mean(peaks),
+                statistics.mean(anees),
+            )
+        stats[setup.label] = per_metric
+
+    x = [m * 100 for m in SWEEP_MISMATCH]
+    fig, (ax_p, ax_n) = plt.subplots(1, 2, figsize=(12, 4.4))
+    for setup in SETUPS[2:]:
+        for ax, key in ((ax_p, "peak"), (ax_n, "anees")):
+            means = [m for m, _ in stats[setup.label][key]]
+            stds = [s for _, s in stats[setup.label][key]]
+            ax.errorbar(
+                x,
+                means,
+                yerr=stds,
+                color=setup.colour,
+                marker="o",
+                markersize=7,
+                capsize=3,
+                label=setup.label,
+            )
+    ax_p.set_yscale("log")
+    ax_p.set(xlabel="left/right encoder mismatch (%)", ylabel="peak true position error (m, log)")
+    ax_p.set_title("Error during a 10 s LiDAR outage", loc="left")
+    ax_n.set_yscale("log")
+    ax_n.axhline(3.0, color=INK_2, lw=1, ls="--", label="consistent filter (ANEES = 3)")
+    ax_n.set(xlabel="left/right encoder mismatch (%)", ylabel="ANEES (log)")
+    ax_n.set_title("Consistency over the whole mission", loc="left")
+    ax_n.legend(fontsize=8)
+    fig.text(
+        0.01,
+        0.005,
+        f"Mean ± std over {len(SEEDS)} seeds. Mismatch split as -e/2 (left), +e/2 (right).",
+        fontsize=8,
+        color=INK_2,
+    )
+    _save(fig, "scale_sweep.png")
+
+
 def render_scene() -> None:
     config = MissionConfig()
     path = square_loop_path(config.loop_half_size, 1)
@@ -295,7 +368,8 @@ def _mean_std(values: list[float]) -> str:
 
 def write_outputs(rows: list[dict]) -> None:
     with open(OUT_DIR / "results.csv", "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        fieldnames = list(dict.fromkeys(key for row in rows for key in row))
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, restval="")
         writer.writeheader()
         writer.writerows(rows)
     lines = [
@@ -327,8 +401,38 @@ def write_outputs(rows: list[dict]) -> None:
             f"| {experiment} | {setup} | {len(group)} | {localisation} | {col('arrival_error', 1000)} | "
             f"{col('rms_cross_track', 1000)} | {filter_cols} |"
         )
+    lines += _sweep_table(rows)
     (OUT_DIR / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     LOG.info("wrote %s and results.csv", OUT_DIR / "results.md")
+
+
+def _sweep_table(rows: list[dict]) -> list[str]:
+    sweep = [r for r in rows if r["experiment"].startswith("scale sweep")]
+    if not sweep:
+        return []
+    lines = [
+        "",
+        "## Scale-error sweep (10 s LiDAR outage)",
+        "",
+        "Peak outage error: largest true position error from the start of the outage to 5 s after it.",
+        "",
+        "| Mismatch | Set-up | Peak outage error (mm) | Localisation RMS (mm) | ANEES "
+        "| NEES in 95 % bounds |",
+        "|---|---|---|---|---|---|",
+    ]
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for row in sweep:
+        groups.setdefault((row["experiment"], row["setup"]), []).append(row)
+    for (experiment, setup), group in groups.items():
+
+        def col(key: str, scale: float = 1.0, group: list[dict] = group) -> str:
+            return _mean_std([g[key] * scale for g in group])
+
+        lines.append(
+            f"| {experiment.removeprefix('scale sweep ')} | {setup} | {col('peak_outage_error', 1000)} | "
+            f"{col('driving_error', 1000)} | {col('anees')} | {col('nees_in_bounds')} |"
+        )
+    return lines
 
 
 def main() -> None:
@@ -342,6 +446,7 @@ def main() -> None:
     LOG.info("measured rolling factor (ground / encoder speed): %.4f", rolling)
     experiment_calibration(first["EKF, self-calibrating"], rolling)
     experiment_outage(rows)
+    experiment_scale_sweep(rows)
     render_scene()
     write_outputs(rows)
 

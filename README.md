@@ -12,6 +12,27 @@ against ground truth and against its own claimed uncertainty (NEES).
 a 30 cm wheelbase, a caster and a LiDAR on top. Physics, wheel contact and the LiDAR rays come
 from PyBullet.*
 
+## Research question and contributions
+
+**Question.** When wheel odometry has *systematic* errors (miscalibrated wheel radii), does a filter
+that estimates them online stay accurate **and honest about its uncertainty** when the external
+sensor drops out, and over what range of errors does a classic EKF stop being safe to drive on?
+
+What this project contributes (a simulation study of known methods, not a new algorithm):
+
+1. **A closed-loop test bed.** The robot is steered by its own estimate in a physics simulation, so
+   localisation errors become driving errors (arrival error, cross-track error), not just plots.
+2. **Consistency as a pass/fail criterion.** Every filter is judged by NEES against χ² bounds as
+   well as by its error, which exposes a filter that is wrong *and* confident.
+3. **Evidence over a range, not one point.** A sweep of the encoder mismatch (0–6 %) shows where
+   the classic EKF breaks down and that the self-calibrating filter does not (see
+   [the sweep](#does-it-hold-over-a-range-of-errors-scale-error-sweep)).
+4. **Separating the filter from the plant.** The learned scale factors are explained down to a
+   simulator effect (Bullet's rolling factor), measured independently.
+
+**Scope.** Known landmark positions, known data association and a flat floor: this is
+localisation, not SLAM. See the caveats below.
+
 ## Headline results
 
 Mean ± std over 5 seeds. Errors are in millimetres. The full table is in
@@ -142,6 +163,35 @@ perfect encoders: ground speed / rim speed = 1.0174. The filter has no way to te
 from an encoder error, so it absorbs both. The expected values, 1.0174/0.99 = 1.0277 and
 1.0174/1.02 = 0.9975, match the learned values to within 0.2 %. The test suite checks the ratio
 $c_l/c_r$ (which the rolling factor cancels out of) and the common factor separately.
+
+## Does it hold over a range of errors? (scale-error sweep)
+
+The results above use one calibration error (−1 % left, +2 % right). To test the hypothesis over a
+range, the left/right encoder mismatch is swept from 0 to 6 % (split as −e/2 and +e/2), each run
+with the same 10 s LiDAR outage, 5 seeds per point (60 missions).
+
+![Scale-error sweep](docs/scale_sweep.png)
+
+| Mismatch | Peak outage error, 3-state | Peak outage error, self-calibrating | ANEES, 3-state | ANEES, self-calibrating |
+|---:|---:|---:|---:|---:|
+| 0 % | 97 mm | 115 mm | 1.6 | 1.5 |
+| 1 % | 296 mm | 136 mm | 2.0 | 1.4 |
+| 2 % | 520 mm | 89 mm | 3.2 | 1.5 |
+| 3 % | 1,680 mm | 108 mm | 7,487 | 1.5 |
+| 4 % | 2,895 mm | 150 mm | 16,108 | 1.4 |
+| 6 % | 3,539 mm | 91 mm | 36,280 | 1.5 |
+
+- **The classic EKF has a cliff, not a slope.** Up to 2 % it degrades gracefully and stays
+  consistent (ANEES ≈ 3). Between 2 and 3 % the drift during the outage exceeds what its covariance
+  allows, the Mahalanobis gate rejects the returning landmarks, and the filter is lost for the rest
+  of the mission while claiming high confidence (ANEES in the thousands).
+- **The self-calibrating EKF is flat** over the whole range: peak error about 0.1 m and ANEES
+  about 1.5 at every mismatch, because the scale factors are learned before the outage starts.
+- **There is a small price at 0 %.** With perfect encoders the extra states only add uncertainty,
+  and the 5-state filter drifts slightly more during the outage (115 vs 97 mm, within the seed
+  spread).
+
+Full numbers: [docs/results.md](docs/results.md#scale-error-sweep-10-s-lidar-outage).
 
 ## Lessons and honest caveats
 
